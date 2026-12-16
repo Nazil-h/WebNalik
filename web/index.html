@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard | Nalik</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body class="min-h-[100dvh] bg-[#111210] text-[#F2EFE9] flex">
+  <aside id="app-sidebar" class="hidden md:flex md:w-60 md:flex-col md:fixed md:inset-y-0 bg-[#191B18] border-r border-[#2E322B] p-4 z-20"></aside>
+
+  <div class="flex-1 md:pl-60 flex flex-col min-h-[100dvh] pb-24 md:pb-10">
+    <header id="app-topbar" class="sticky top-0 z-10 h-16 px-4 sm:px-8 bg-[#111210] border-b border-[#2E322B] flex items-center"></header>
+
+    <main class="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto">
+      <!-- Loading Skeleton -->
+      <div id="dash-loading" class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div class="lg:col-span-2 space-y-6">
+          <div class="h-40 rounded-2xl bg-[#191B18] border border-[#2E322B] animate-pulse"></div>
+          <div class="h-48 rounded-xl bg-[#191B18] border border-[#2E322B] animate-pulse"></div>
+        </div>
+        <div class="space-y-6">
+          <div class="h-48 rounded-xl bg-[#191B18] border border-[#2E322B] animate-pulse"></div>
+          <div class="h-36 rounded-xl bg-[#191B18] border border-[#2E322B] animate-pulse"></div>
+        </div>
+      </div>
+
+      <div id="dash-error" class="hidden rounded-xl bg-[#E05260]/15 border border-[#E05260]/40 p-4 text-sm text-[#F8B4BA] mb-6" role="alert"></div>
+
+      <!-- Empty State for New Users -->
+      <section id="dash-empty" class="hidden rounded-2xl bg-[#191B18] border border-[#2E322B] p-8 sm:p-12 max-w-xl mx-auto mt-6 space-y-4">
+        <h1 id="dash-empty-greeting" class="text-2xl font-bold tracking-tight text-[#F2EFE9]"></h1>
+        <p class="text-sm sm:text-base text-[#A3A89E] max-w-[46ch] leading-relaxed">
+          Belum ada mata kuliah yang tercatat. Buat mata kuliah pertama untuk menyusun unit dan topik belajar Anda.
+        </p>
+        <div class="pt-2">
+          <a href="/course.html" class="btn-tactile inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#D99B26] hover:bg-[#C2881D] text-[#111210] text-sm font-bold min-h-[44px]">
+            <span>Tambah mata kuliah pertama</span>
+          </a>
+        </div>
+      </section>
+
+      <!-- Dashboard Grid: 2-col Main + 1-col Right Panel (flattened hierarchy, no nested boxes) -->
+      <div id="dash-grid" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+        <div class="lg:col-span-2 space-y-8">
+          <!-- Focal Greeting Banner -->
+          <section class="rounded-2xl bg-[#191B18] border border-[#2E322B] p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+            <div class="space-y-3 max-w-lg">
+              <h1 id="dash-greeting" class="text-2xl sm:text-3xl font-bold tracking-tight text-[#F2EFE9]"></h1>
+              <p id="dash-summary-line" class="text-sm sm:text-base text-[#A3A89E] leading-relaxed"></p>
+              <div class="pt-1">
+                <a id="dash-continue-btn" href="/course.html" class="btn-tactile inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#D99B26] hover:bg-[#C2881D] text-[#111210] text-sm font-bold min-h-[44px]">
+                  <span>Lanjutkan belajar</span>
+                  <svg class="w-4 h-4" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                </a>
+              </div>
+            </div>
+            <!-- Identity Motif SVG -->
+            <div class="hidden sm:block shrink-0" aria-hidden="true">
+              <svg class="w-32 h-28" width="128" height="112" viewBox="0 0 140 120" fill="none">
+                <path d="M36 30 L96 56 L44 90" stroke="#2E322B" stroke-width="2.5" stroke-dasharray="5 5" stroke-linecap="round"/>
+                <circle cx="36" cy="30" r="11" fill="#34A867" fill-opacity="0.16" stroke="#34A867" stroke-width="2.5"/>
+                <path d="M31.5 30 L34.5 33 L41 26.5" stroke="#34A867" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="96" cy="56" r="12" fill="#D99B26" fill-opacity="0.18" stroke="#D99B26" stroke-width="2.5"/>
+                <polygon points="93,51 102,56 93,61" fill="#D99B26"/>
+                <circle cx="44" cy="90" r="9" fill="#222520" stroke="#565C52" stroke-width="2.5"/>
+              </svg>
+            </div>
+          </section>
+
+          <!-- Progress per Course (Flat section with hairline divider) -->
+          <section class="pt-6 border-t border-[#2E322B] space-y-4">
+            <div class="flex items-baseline justify-between gap-3">
+              <div>
+                <h2 class="text-base font-bold text-[#F2EFE9]">Progres per Mata Kuliah</h2>
+                <p class="text-xs text-[#A3A89E]">Persentase topik yang telah selesai dipelajari</p>
+              </div>
+              <a href="/course.html" class="text-xs font-semibold text-[#D99B26] hover:underline">Kelola</a>
+            </div>
+            <div id="dash-progress-bars" class="space-y-4"></div>
+          </section>
+
+          <!-- Practice Accuracy (Donut SVG, max 6) -->
+          <section class="pt-6 border-t border-[#2E322B] space-y-4">
+            <div>
+              <h2 class="text-base font-bold text-[#F2EFE9]">Akurasi Latihan</h2>
+              <p class="text-xs text-[#A3A89E]">Persentase jawaban benar per mata kuliah (maksimal 6)</p>
+            </div>
+            <div id="dash-accuracy-donuts" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+          </section>
+        </div>
+
+        <!-- Right Panel (1/3) -->
+        <aside class="space-y-8 lg:border-l lg:border-[#2E322B] lg:pl-8">
+          <section class="space-y-3">
+            <h2 class="text-base font-bold text-[#F2EFE9]">Lanjutkan belajar</h2>
+            <div id="dash-recent-topics" class="divide-y divide-[#2E322B]"></div>
+          </section>
+
+          <section class="pt-6 border-t border-[#2E322B] space-y-3">
+            <h2 class="text-base font-bold text-[#F2EFE9]">Sering salah</h2>
+            <div id="dash-weak-tags" class="divide-y divide-[#2E322B]"></div>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <nav id="app-mobile-nav" aria-label="Navigasi seluler" class="md:hidden fixed bottom-0 inset-x-0 bg-[#191B18] border-t border-[#2E322B] flex z-20"></nav>
+
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/shell.js"></script>
+  <script src="/static/js/dashboard.js"></script>
+</body>
+</html>

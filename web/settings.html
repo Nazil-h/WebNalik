@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pengaturan | Nalik</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body class="min-h-[100dvh] bg-[#111210] text-[#F2EFE9] flex">
+  <aside id="app-sidebar" class="hidden md:flex md:w-60 md:flex-col md:fixed md:inset-y-0 bg-[#191B18] border-r border-[#2E322B] p-4 z-20"></aside>
+
+  <div class="flex-1 md:pl-60 flex flex-col min-h-[100dvh] pb-24 md:pb-10">
+    <header id="app-topbar" class="sticky top-0 z-10 h-16 px-4 sm:px-8 bg-[#111210] border-b border-[#2E322B] flex items-center"></header>
+
+    <main class="flex-1 p-4 sm:p-8 max-w-3xl w-full mx-auto space-y-8">
+      <div class="pb-4 border-b border-[#2E322B]">
+        <h1 class="text-2xl font-bold tracking-tight text-[#F2EFE9]">Pengaturan</h1>
+        <p class="text-sm text-[#A3A89E] mt-1">Atur penyedia AI aktif, batas harian, akun, dan pembersihan riwayat chat.</p>
+      </div>
+
+      <!-- Today's Usage (Flat summary strip) -->
+      <section class="space-y-3">
+        <div class="flex items-center justify-between gap-4">
+          <h2 class="text-base font-bold text-[#F2EFE9]">Penggunaan AI Hari Ini</h2>
+          <span id="usage-badge" class="font-mono-num text-xs text-[#F2EFE9]">0 / 100 panggilan</span>
+        </div>
+        <div class="h-2 rounded-full bg-[#191B18] border border-[#2E322B] overflow-hidden">
+          <div id="usage-bar" class="h-full rounded-full bg-[#D99B26] transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <div class="flex flex-wrap gap-6 pt-1 text-xs text-[#A3A89E]">
+          <div>Token masuk: <span id="usage-tokens-in" class="font-mono-num text-[#F2EFE9] font-semibold">0</span></div>
+          <div>Token keluar: <span id="usage-tokens-out" class="font-mono-num text-[#F2EFE9] font-semibold">0</span></div>
+        </div>
+      </section>
+
+      <!-- AI Settings Form -->
+      <section class="pt-6 border-t border-[#2E322B]">
+        <h2 class="text-base font-bold text-[#F2EFE9] mb-4">Konfigurasi AI</h2>
+        <form id="settings-form" class="space-y-4">
+          <div class="flex flex-col gap-2">
+            <label for="provider-select" class="text-sm font-medium text-[#F2EFE9]">Provider AI</label>
+            <select id="provider-select" class="w-full px-4 py-3 rounded-lg bg-[#191B18] border border-[#2E322B] text-sm text-[#F2EFE9] min-h-[44px]">
+              <option value="gemini">Gemini (Utama: mendukung teks, PDF, dan foto)</option>
+              <option value="deepseek">DeepSeek (Cadangan: hanya mendukung teks)</option>
+            </select>
+            <p class="text-xs text-[#A3A89E]">API key dan nama model dibaca dari berkas <code class="font-mono-num text-[#F2EFE9]">.env</code> di server.</p>
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <label for="daily-limit-input" class="text-sm font-medium text-[#F2EFE9]">Batas panggilan AI per hari</label>
+            <input id="daily-limit-input" type="number" min="1" max="10000" required
+              class="font-mono-num w-full px-4 py-3 rounded-lg bg-[#191B18] border border-[#2E322B] text-sm text-[#F2EFE9] min-h-[44px]">
+            <p class="text-xs text-[#A3A89E]">Jika batas tercapai, tombol AI akan dinonaktifkan otomatis hingga hari berikutnya.</p>
+          </div>
+
+          <div id="settings-error" class="hidden rounded-lg bg-[#E05260]/15 border border-[#E05260]/40 px-4 py-3 text-xs text-[#F8B4BA]" role="alert"></div>
+          <div id="settings-success" class="hidden rounded-lg bg-[#34A867]/15 border border-[#34A867]/40 px-4 py-3 text-xs text-[#86EFAC]">Pengaturan berhasil disimpan.</div>
+
+          <div class="flex justify-end">
+            <button id="settings-save-btn" type="submit" class="btn-tactile px-5 py-2.5 rounded-lg bg-[#D99B26] hover:bg-[#C2881D] text-sm font-bold text-[#111210] min-h-[44px]">
+              Simpan Pengaturan
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Account Settings -->
+      <section class="pt-6 border-t border-[#2E322B]">
+        <h2 class="text-base font-bold text-[#F2EFE9] mb-4">Akun</h2>
+        <form id="account-form" class="space-y-4">
+          <div class="flex flex-col gap-2">
+            <label for="acc-username" class="text-sm font-medium text-[#F2EFE9]">Nama pengguna</label>
+            <input id="acc-username" type="text" required minlength="3" maxlength="50"
+              class="w-full px-4 py-3 rounded-lg bg-[#191B18] border border-[#2E322B] text-sm text-[#F2EFE9] min-h-[44px]">
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="flex flex-col gap-2">
+              <label for="acc-current-pw" class="text-sm font-medium text-[#F2EFE9]">Kata sandi saat ini (jika ganti sandi)</label>
+              <input id="acc-current-pw" type="password" autocomplete="current-password"
+                class="w-full px-4 py-3 rounded-lg bg-[#191B18] border border-[#2E322B] text-sm text-[#F2EFE9] min-h-[44px]">
+            </div>
+            <div class="flex flex-col gap-2">
+              <label for="acc-new-pw" class="text-sm font-medium text-[#F2EFE9]">Kata sandi baru (min. 8 karakter)</label>
+              <input id="acc-new-pw" type="password" autocomplete="new-password"
+                class="w-full px-4 py-3 rounded-lg bg-[#191B18] border border-[#2E322B] text-sm text-[#F2EFE9] min-h-[44px]">
+            </div>
+          </div>
+          <div id="account-error" class="hidden rounded-lg bg-[#E05260]/15 border border-[#E05260]/40 px-4 py-3 text-xs text-[#F8B4BA]" role="alert"></div>
+          <div id="account-success" class="hidden rounded-lg bg-[#34A867]/15 border border-[#34A867]/40 px-4 py-3 text-xs text-[#86EFAC]">Akun berhasil diperbarui.</div>
+          <div class="flex justify-end">
+            <button id="account-save-btn" type="submit" class="btn-tactile px-5 py-2.5 rounded-lg bg-[#222520] hover:bg-[#2E322B] text-sm font-semibold text-[#F2EFE9] min-h-[44px]">
+              Simpan Akun
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Data Cleanup -->
+      <section class="pt-6 border-t border-[#2E322B] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base font-bold text-[#F2EFE9]">Hapus Semua Riwayat Chat</h2>
+          <p class="text-xs text-[#A3A89E] mt-1">Menghapus seluruh percakapan Tanya Materi di semua mata kuliah.</p>
+        </div>
+        <button id="btn-clear-all-chat" type="button" class="btn-tactile px-4 py-2.5 rounded-lg bg-[#E05260]/15 hover:bg-[#E05260]/25 border border-[#E05260]/40 text-xs font-semibold text-[#F8B4BA] shrink-0 min-h-[44px]">
+          Hapus Semua Chat
+        </button>
+      </section>
+      <div id="clear-chat-status" class="hidden rounded-lg bg-[#34A867]/15 border border-[#34A867]/40 px-4 py-3 text-xs text-[#86EFAC]">Seluruh riwayat chat berhasil dihapus.</div>
+    </main>
+  </div>
+
+  <nav id="app-mobile-nav" aria-label="Navigasi seluler" class="md:hidden fixed bottom-0 inset-x-0 bg-[#191B18] border-t border-[#2E322B] flex z-20"></nav>
+
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/shell.js"></script>
+  <script src="/static/js/settings.js"></script>
+</body>
+</html>
