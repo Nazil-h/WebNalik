@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"fmt"
@@ -100,21 +101,62 @@ func Migrate(conn *sql.DB) error {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
 
-		tx, err := conn.Begin()
-		if err != nil {
-			return fmt.Errorf("begin migration %s: %w", name, err)
-		}
+		sqlText := string(content)
+		needFKOff := strings.Contains(sqlText, "-- pragma: foreign_keys=off")
 
-		if _, err := tx.Exec(string(content)); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("exec migration %s: %w", name, err)
+		if err := applyMigration(conn, name, sqlText, needFKOff); err != nil {
+			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, name); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("record migration %s: %w", name, err)
+	}
+
+	return nil
+}
+
+func applyMigration(conn *sql.DB, name, sqlText string, needFKOff bool) error {
+	ctx := context.Background()
+	c, err := conn.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire connection for %s: %w", name, err)
+	}
+	defer c.Close()
+
+	if needFKOff {
+		if _, err := c.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+			return fmt.Errorf("disable foreign_keys for %s: %w", name, err)
 		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit migration %s: %w", name, err)
+		defer func() {
+			_, _ = c.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
+		}()
+	}
+
+	tx, err := c.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migration %s: %w", name, err)
+	}
+
+	if _, err := tx.ExecContext(ctx, sqlText); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("exec migration %s: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version) VALUES (?)`, name); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("record migration %s: %w", name, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %s: %w", name, err)
+	}
+
+	if needFKOff {
+		if _, err := c.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
+			return fmt.Errorf("re-enable foreign_keys after %s: %w", name, err)
+		}
+		rows, err := c.QueryContext(ctx, `PRAGMA foreign_key_check`)
+		if err != nil {
+			return fmt.Errorf("foreign_key_check after %s: %w", name, err)
+		}
+		defer rows.Close()
+		if rows.Next() {
+			return fmt.Errorf("foreign_key_check failed after %s", name)
 		}
 	}
 

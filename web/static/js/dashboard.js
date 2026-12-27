@@ -30,7 +30,7 @@
     elGrid.classList.remove('hidden');
     document.getElementById('dash-greeting').textContent = `Halo, ${data.user.username}!`;
     document.getElementById('dash-summary-line').textContent =
-      `Ada ${data.doing_count} topik sedang dipelajari dan ${data.today_attempts} soal dikerjakan hari ini.`;
+      `Ada ${data.doing_count} topik sedang dipelajari dan ${data.today_attempts} soal dikerjakan hari ini (semua tipe soal).`;
 
     const recent = data.recent_topics || [];
     const continueBtn = document.getElementById('dash-continue-btn');
@@ -60,7 +60,7 @@
   function renderAccuracyDonuts(list) {
     const el = document.getElementById('dash-accuracy-donuts');
     if (list.length === 0) {
-      el.innerHTML = `<p class="text-xs text-[#A3A89E] sm:col-span-2 lg:col-span-3">Belum ada soal latihan yang dinilai. Kerjakan latihan di salah satu topik untuk melihat akurasi Anda.</p>`;
+      el.innerHTML = `<p class="text-xs text-[#A3A89E] sm:col-span-2 lg:col-span-3">Belum ada soal objektif yang dinilai. Kerjakan latihan pilihan ganda atau hitungan di salah satu topik untuk melihat akurasi Anda.</p>`;
       return;
     }
 
@@ -83,7 +83,7 @@
           </svg>
           <div class="min-w-0">
             <div class="text-sm font-semibold text-[#F2EFE9] truncate">${window.NalikShell.escapeHTML(item.course_name)}</div>
-            <div class="font-mono-num text-xs text-[#A3A89E]">${item.correct_count}/${item.total_attempts} benar</div>
+            <div class="font-mono-num text-xs text-[#A3A89E]">${item.correct_count}/${item.total_attempts} soal objektif</div>
           </div>
         </div>
       `;
@@ -124,12 +124,40 @@
       return;
     }
 
-    el.innerHTML = tags.map((t) => `
-      <div class="py-2.5 flex items-center justify-between gap-3">
-        <span class="text-sm font-medium text-[#F2EFE9] truncate">${window.NalikShell.escapeHTML(t.topic_tag)}</span>
-        <span class="font-mono-num text-xs font-semibold text-[#E05260] shrink-0">${t.wrong_count} salah</span>
-      </div>
-    `).join('');
+    el.innerHTML = tags.map((t) => {
+      const tag = t.topic_tag || '';
+      const params = new URLSearchParams();
+      params.set('id', String(t.sample_topic_id || ''));
+      params.set('retry_tag', tag);
+      if ((t.topic_count || 0) > 1) params.set('retry_scope', 'all');
+      const retryHref = `/topic.html?${params.toString()}`;
+
+      const bossParams = new URLSearchParams();
+      bossParams.set('preset', 'h3');
+      if (t.course_id) bossParams.set('course_id', String(t.course_id));
+      bossParams.set('focus_tag', tag);
+      const bossHref = `/exam.html?${bossParams.toString()}`;
+
+      const safeTag = window.NalikShell.escapeHTML(tag);
+      return `
+        <div class="py-3 space-y-2">
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-sm font-medium text-[#F2EFE9] truncate">${safeTag}</span>
+            <span class="font-mono-num text-xs font-semibold text-[#E05260] shrink-0">${t.wrong_count} salah</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <a href="${retryHref}" aria-label="Ulangi soal yang salah untuk ${safeTag}"
+              class="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-[#222520] hover:bg-[#2E322B] text-[11px] font-medium text-[#F2EFE9] min-h-[36px]">
+              Ulangi soal yang salah
+            </a>
+            <a href="${bossHref}" aria-label="Tantang Boss untuk ${safeTag}"
+              class="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-[#D99B26]/20 hover:bg-[#D99B26]/30 border border-[#D99B26]/40 text-[11px] font-semibold text-[#F7D794] min-h-[36px]">
+              Tantang Boss
+            </a>
+          </div>
+        </div>
+      `;
+    }).join('');
   }
 
   function escapeColor(c) {

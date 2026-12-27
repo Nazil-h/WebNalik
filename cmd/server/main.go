@@ -45,6 +45,14 @@ func NewRouterWithProviders(conn *sql.DB, webDir string, providerFactory handler
 	dashboardHandler := &handlers.DashboardHandler{
 		DB: conn,
 	}
+	flashcardHandler := &handlers.FlashcardHandler{
+		DB:          conn,
+		GetProvider: providerFactory,
+	}
+	bossFightHandler := &handlers.BossFightHandler{
+		DB:          conn,
+		GetProvider: providerFactory,
+	}
 
 	requireAuth := auth.RequireAuth(conn, handlers.UnauthorizedJSON)
 
@@ -84,6 +92,24 @@ func NewRouterWithProviders(conn *sql.DB, webDir string, providerFactory handler
 	mux.Handle("GET /api/quizzes/{id}", protected(quizHandler.GetQuiz))
 	mux.Handle("POST /api/questions/{id}/attempt", protected(quizHandler.SubmitAttempt))
 	mux.Handle("GET /api/topics/{id}/attempts", protected(quizHandler.ListTopicAttempts))
+	mux.Handle("GET /api/attempts/wrong", protected(quizHandler.ListWrongByTag))
+
+	mux.Handle("POST /api/topics/{id}/flashcards/generate", protected(flashcardHandler.GenerateFlashcards))
+	mux.Handle("GET /api/topics/{id}/flashcards", protected(flashcardHandler.ListTopicFlashcards))
+	mux.Handle("POST /api/topics/{id}/flashcards", protected(flashcardHandler.CreateFlashcard))
+	mux.Handle("PATCH /api/flashcards/{id}", protected(flashcardHandler.UpdateFlashcard))
+	mux.Handle("DELETE /api/flashcards/{id}", protected(flashcardHandler.DeleteFlashcard))
+	mux.Handle("GET /api/flashcards/due", protected(flashcardHandler.ListDueFlashcards))
+	mux.Handle("POST /api/flashcards/{id}/review", protected(flashcardHandler.ReviewFlashcard))
+	mux.Handle("GET /api/flashcards/summary", protected(flashcardHandler.GetFlashcardsSummary))
+
+	mux.Handle("POST /api/courses/{id}/exam/start", protected(bossFightHandler.StartExam))
+	mux.Handle("POST /api/exams/{id}/answer", protected(bossFightHandler.SubmitExamAnswer))
+	mux.Handle("POST /api/exams/{id}/continue", protected(bossFightHandler.ContinueExam))
+	mux.Handle("POST /api/exams/{id}/submit", protected(bossFightHandler.SubmitExam))
+	mux.Handle("POST /api/questions/{id}/report", protected(bossFightHandler.ReportQuestion))
+	mux.Handle("POST /api/exams/{id}/postmortem", protected(bossFightHandler.GeneratePostMortem))
+	mux.Handle("GET /api/xp/summary", protected(bossFightHandler.GetXPSummary))
 
 	mux.Handle("GET /api/materials/{id}/chat", protected(chatHandler.ListMessages))
 	mux.Handle("POST /api/materials/{id}/chat", protected(chatHandler.SendMessage))

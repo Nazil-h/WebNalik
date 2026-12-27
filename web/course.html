@@ -53,8 +53,8 @@
       </div>
 
       <section id="course-content" class="hidden space-y-8">
-        <div id="course-header" class="pb-6 border-b border-[#2E322B] flex flex-col sm:flex-row sm:items-center justify-between gap-4"></div>
-        <div id="units-container" class="space-y-10"></div>
+        <div id="course-header" class="pb-6 border-b border-[#2E322B] flex flex-col sm:flex-row sm:items-center justify-between gap-4 w-full max-w-4xl mx-auto"></div>
+        <div id="units-container" class="space-y-10 w-full max-w-4xl mx-auto"></div>
       </section>
     </main>
   </div>
@@ -106,6 +106,15 @@
         <div id="form-modal-color-group" class="hidden flex-col gap-2">
           <span class="text-sm font-medium text-[#F2EFE9]">Warna aksen mata kuliah</span>
           <div id="color-swatches" class="flex flex-wrap gap-2.5"></div>
+        </div>
+
+        <div id="form-modal-boss-group" class="hidden flex-col gap-2">
+          <label for="form-modal-boss-theme" class="text-sm font-medium text-[#F2EFE9]">Tema Boss Fight</label>
+          <select id="form-modal-boss-theme" class="w-full px-4 py-3 rounded-lg bg-[#111210] border border-[#2E322B] text-sm text-[#F2EFE9] min-h-[44px]">
+            <option value="volt">Volt Golem (Kuning &amp; Biru)</option>
+            <option value="matrix">Matrix Sentinel (Hijau Emerald)</option>
+            <option value="glitch">Glitch Phantom (Ungu)</option>
+          </select>
         </div>
 
         <div id="form-modal-error" class="hidden text-xs text-[#F8B4BA]" role="alert"></div>

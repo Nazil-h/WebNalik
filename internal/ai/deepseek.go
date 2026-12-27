@@ -37,12 +37,17 @@ type deepSeekMessage struct {
 	Content string `json:"content"`
 }
 
+type deepSeekThinking struct {
+	Type string `json:"type"`
+}
+
 type deepSeekRequest struct {
 	Model          string            `json:"model"`
 	Messages       []deepSeekMessage `json:"messages"`
 	ResponseFormat *struct {
 		Type string `json:"type"`
 	} `json:"response_format,omitempty"`
+	Thinking *deepSeekThinking `json:"thinking,omitempty"`
 }
 
 type deepSeekResponse struct {
@@ -105,6 +110,9 @@ func (d *DeepSeekProvider) call(ctx context.Context, payload deepSeekRequest) (s
 
 	ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
 	defer cancel()
+
+	// Nalik hanya membutuhkan jawaban akhir, jadi mode thinking selalu dimatikan.
+	payload.Thinking = &deepSeekThinking{Type: "disabled"}
 
 	body, err := json.Marshal(payload)
 	if err != nil {

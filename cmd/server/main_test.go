@@ -75,6 +75,7 @@ func TestMigrationsAndForeignKeys(t *testing.T) {
 		"users", "sessions", "courses", "units", "topics",
 		"materials", "summaries", "quizzes", "questions",
 		"attempts", "chat_messages", "ai_usage", "settings",
+		"flashcards", "flashcard_reviews",
 	}
 	for _, tbl := range tables {
 		var name string
@@ -307,6 +308,8 @@ func (s *stubAIProvider) GenerateJSON(_ context.Context, system, _ string, valid
 		raw = []byte(`{"questions":[{"type":"mcq","question_md":"Berapa $2+2$?","difficulty":"mudah","topic_tag":"Aritmetika","explanation_md":"Empat.","options":["1","2","4","5"],"correct_index":2},{"type":"calc","question_md":"Hitung $3,14 \\times 2$","difficulty":"sedang","topic_tag":"Perkalian","explanation_md":"6,28","final_answer":{"value":6.28,"unit":"","tolerance_pct":1},"solution_steps_md":"$3,14 \\times 2 = 6,28$"},{"type":"essay","question_md":"Jelaskan konsep energi.","difficulty":"sedang","topic_tag":"Energi","explanation_md":"Kemampuan melakukan usaha.","model_answer_md":"Energi adalah kemampuan melakukan usaha.","rubric":[{"point":"Definisi usaha","weight":100}]}]}`)
 	case strings.Contains(system, `"missing_points"`):
 		raw = []byte(`{"score":85,"feedback_md":"Cukup baik, konsep utama sudah tepat.","missing_points":["Sebutkan satuan SI"]}`)
+	case strings.Contains(system, `"cards"`):
+		raw = []byte(`{"cards":[{"front_md":"Energi","back_md":"Kemampuan melakukan usaha."}]}`)
 	default:
 		s.summaryCalls++
 		raw = []byte(`{"title":"Ringkasan Uji","sections":[{"heading":"Inti","bullets":["Poin satu"]}],"formulas":[{"latex":"E = mc^2","name":"Energi","symbols":"E energi, m massa, c kecepatan cahaya"}],"keywords":["energi"]}`)
@@ -690,7 +693,9 @@ func TestDashboardSearchAndAccountAPI(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("search expected 200, got %d", rr.Code)
 	}
-	var sResp struct{ Results []any `json:"results"` }
+	var sResp struct {
+		Results []any `json:"results"`
+	}
 	_ = json.Unmarshal(rr.Body.Bytes(), &sResp)
 	if len(sResp.Results) < 2 {
 		t.Fatalf("expected >=2 search results for Mol, got %d", len(sResp.Results))
@@ -716,5 +721,223 @@ func TestDashboardSearchAndAccountAPI(t *testing.T) {
 	rr = doJSON(t, h, http.MethodDelete, "/api/settings/chat", nil, userACookies, "")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("clear all chat expected 200, got %d", rr.Code)
+	}
+}
+
+func TestFlashcardsAPI(t *testing.T) {
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer conn.Close()
+
+	stub := &stubAIProvider{name: "gemini"}
+	h := NewRouterWithProviders(conn, "../../web", func(string) ai.AIProvider { return stub })
+
+	userACookies := registerUser(t, h, "fc_a", "password123")
+	userBCookies := registerUser(t, h, "fc_b", "password123")
+
+	rr := doJSON(t, h, http.MethodPost, "/api/courses", map[string]string{"name": "Fisika"}, userACookies, "")
+	var cResp struct{ Course struct{ ID int64 } }
+	_ = json.Unmarshal(rr.Body.Bytes(), &cResp)
+	rr = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/courses/%d/units", cResp.Course.ID), map[string]string{"name": "Energi"}, userACookies, "")
+	var uResp struct{ Unit struct{ ID int64 } }
+	_ = json.Unmarshal(rr.Body.Bytes(), &uResp)
+	rr = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/units/%d/topics", uResp.Unit.ID), map[string]string{"name": "Energi Massa"}, userACookies, "")
+	var tResp struct{ Topic struct{ ID int64 } }
+	_ = json.Unmarshal(rr.Body.Bytes(), &tResp)
+	topicID := tResp.Topic.ID
+
+	rr = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/topics/%d/materials", topicID), map[string]string{
+		"title":        "Materi Energi",
+		"source_type":  "text",
+		"content_text": "Energi adalah kemampuan melakukan usaha. Rumus $E = mc^2$.",
+	}, userACookies, "")
+	var mResp struct{ Material struct{ ID int64 } }
+	_ = json.Unmarshal(rr.Body.Bytes(), &mResp)
+	matID := mResp.Material.ID
+
+	// Create a summary so formula generation has a source.
+	rr = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/materials/%d/summary", matID), map[string]bool{"force": false}, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("summary expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	callsBeforeFormula := stub.jsonCalls
+
+	rr = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/topics/%d/flashcards/generate", topicID), map[string]string{"mode": "formula"}, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("formula generate expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var genResp map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &genResp)
+	if genResp["created"].(float64) != 1 || genResp["skipped"].(float64) != 0 {
+		t.Fatalf("unexpected formula generate response: %v", genResp)
+	}
+	if stub.jsonCalls != callsBeforeFormula {
+		t.Fatalf("formula generation must not call AI (before=%d after=%d)", callsBeforeFormula, stub.jsonCalls)
+	}
+
+	callsBeforeTerms := stub.jsonCalls
+	rr = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/topics/%d/flashcards/generate", topicID), map[string]string{"mode": "terms"}, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("terms generate expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &genResp)
+	if genResp["created"].(float64) != 1 || stub.jsonCalls != callsBeforeTerms+1 {
+		t.Fatalf("unexpected terms generate response: %v calls=%d", genResp, stub.jsonCalls)
+	}
+
+	rr = doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/topics/%d/flashcards", topicID), nil, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("list flashcards expected 200, got %d", rr.Code)
+	}
+	var listResp struct {
+		Flashcards []struct {
+			ID     int64  `json:"id"`
+			Source string `json:"source"`
+			Box    int    `json:"box"`
+		} `json:"flashcards"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &listResp)
+	if len(listResp.Flashcards) != 2 {
+		t.Fatalf("expected 2 cards, got %d: %s", len(listResp.Flashcards), rr.Body.String())
+	}
+	var formulaID, termID, manualID int64
+	for _, fc := range listResp.Flashcards {
+		switch fc.Source {
+		case "summary_formula":
+			formulaID = fc.ID
+		case "ai_term":
+			termID = fc.ID
+		}
+	}
+	if formulaID == 0 || termID == 0 {
+		t.Fatalf("missing generated cards: %+v", listResp.Flashcards)
+	}
+
+	// Manual CRUD and duplicate handling.
+	rr = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/topics/%d/flashcards", topicID), map[string]string{"front_md": "Manual A", "back_md": "Isi manual"}, userACookies, "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create manual card expected 201, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var createResp struct {
+		Flashcard struct {
+			ID int64 `json:"id"`
+		} `json:"flashcard"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &createResp)
+	manualID = createResp.Flashcard.ID
+
+	rr = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/topics/%d/flashcards", topicID), map[string]string{"front_md": "  manual   a ", "back_md": "Duplikat"}, userACookies, "")
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("duplicate manual card expected 409, got %d", rr.Code)
+	}
+	rr = doJSON(t, h, http.MethodPatch, fmt.Sprintf("/api/flashcards/%d", manualID), map[string]string{"front_md": "Manual B"}, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("edit manual card expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSON(t, h, http.MethodPatch, fmt.Sprintf("/api/flashcards/%d", termID), map[string]string{"back_md": "Definisi energi yang diperbarui."}, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("edit generated card expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSON(t, h, http.MethodDelete, fmt.Sprintf("/api/flashcards/%d", manualID), nil, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("delete manual card expected 200, got %d", rr.Code)
+	}
+
+	// Due filtering by source and review scheduling.
+	rr = doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/flashcards/due?topic_id=%d&source=summary_formula", topicID), nil, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("due formula expected 200, got %d", rr.Code)
+	}
+	var dueResp struct {
+		Flashcards []struct {
+			ID     int64  `json:"id"`
+			Source string `json:"source"`
+		} `json:"flashcards"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &dueResp)
+	if len(dueResp.Flashcards) != 1 || dueResp.Flashcards[0].ID != formulaID || dueResp.Flashcards[0].Source != "summary_formula" {
+		t.Fatalf("unexpected due formula cards: %+v", dueResp.Flashcards)
+	}
+
+	rr = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/flashcards/%d/review", formulaID), map[string]string{"rating": "easy"}, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("review expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var reviewResp struct {
+		Flashcard struct {
+			Box int `json:"box"`
+		} `json:"flashcard"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &reviewResp)
+	if reviewResp.Flashcard.Box != 2 {
+		t.Fatalf("expected easy rating to move box to 2, got %d", reviewResp.Flashcard.Box)
+	}
+	var reviewRows int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM flashcard_reviews WHERE flashcard_id = ? AND rating = 'easy'`, formulaID).Scan(&reviewRows); err != nil {
+		t.Fatalf("count reviews: %v", err)
+	}
+	if reviewRows != 1 {
+		t.Fatalf("expected 1 review record, got %d", reviewRows)
+	}
+
+	// Summary counts: 2 total cards, 1 due (term card), formula card no longer due.
+	rr = doJSON(t, h, http.MethodGet, "/api/flashcards/summary", nil, userACookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("summary expected 200, got %d", rr.Code)
+	}
+	var sumResp struct {
+		DueTotal   int `json:"due_total"`
+		TotalCards int `json:"total_cards"`
+		Courses    []struct {
+			ID                int64 `json:"id"`
+			DueCount          int   `json:"due_count"`
+			TotalCount        int   `json:"total_count"`
+			FormulaDueCount   int   `json:"formula_due_count"`
+			FormulaTotalCount int   `json:"formula_total_count"`
+		} `json:"courses"`
+		Topics []struct {
+			ID         int64 `json:"id"`
+			DueCount   int   `json:"due_count"`
+			TotalCount int   `json:"total_count"`
+		} `json:"topics"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &sumResp)
+	if sumResp.DueTotal != 1 || sumResp.TotalCards != 2 || len(sumResp.Courses) != 1 || len(sumResp.Topics) != 1 {
+		t.Fatalf("unexpected summary: %+v", sumResp)
+	}
+	if sumResp.Courses[0].DueCount != 1 || sumResp.Courses[0].TotalCount != 2 ||
+		sumResp.Courses[0].FormulaDueCount != 0 || sumResp.Courses[0].FormulaTotalCount != 1 {
+		t.Fatalf("unexpected course summary: %+v", sumResp.Courses[0])
+	}
+	if sumResp.Topics[0].DueCount != 1 || sumResp.Topics[0].TotalCount != 2 {
+		t.Fatalf("unexpected topic summary: %+v", sumResp.Topics[0])
+	}
+
+	// Ownership isolation through the router.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, fmt.Sprintf("/api/topics/%d/flashcards", topicID), nil},
+		{http.MethodPost, fmt.Sprintf("/api/topics/%d/flashcards/generate", topicID), map[string]string{"mode": "formula"}},
+		{http.MethodPatch, fmt.Sprintf("/api/flashcards/%d", formulaID), map[string]string{"back_md": "Hack"}},
+		{http.MethodDelete, fmt.Sprintf("/api/flashcards/%d", formulaID), nil},
+		{http.MethodPost, fmt.Sprintf("/api/flashcards/%d/review", formulaID), map[string]string{"rating": "again"}},
+	} {
+		rr = doJSON(t, h, tc.method, tc.path, tc.body, userBCookies, "")
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("user B %s %s expected 404, got %d: %s", tc.method, tc.path, rr.Code, rr.Body.String())
+		}
+	}
+	rr = doJSON(t, h, http.MethodGet, "/api/flashcards/due", nil, userBCookies, "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("user B due expected 200, got %d", rr.Code)
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &dueResp)
+	if len(dueResp.Flashcards) != 0 {
+		t.Fatalf("user B must not see user A due cards, got %d", len(dueResp.Flashcards))
 	}
 }

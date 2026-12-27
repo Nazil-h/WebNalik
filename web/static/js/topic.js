@@ -7,6 +7,11 @@
   let extractedSourceType = 'text';
   let limitReached = false;
   let currentSummaryObj = null;
+  let chatSplitEnabled = false;
+  let topicCards = [];
+  let cardsLoaded = false;
+  let editingCardId = null;
+  const CHAT_SPLIT_STORAGE_KEY = 'nalik_chat_split';
 
   const elLoading = document.getElementById('topic-loading');
   const elError = document.getElementById('topic-error');
@@ -39,6 +44,25 @@
   const btnForceSummary = document.getElementById('btn-force-summary');
   const btnCopySummary = document.getElementById('btn-copy-summary');
 
+  const ringkasanSubSummary = document.getElementById('ringkasan-sub-summary');
+  const ringkasanSubCards = document.getElementById('ringkasan-sub-cards');
+  const topicCardsList = document.getElementById('topic-cards-list');
+  const topicCardsEmpty = document.getElementById('topic-cards-empty');
+  const topicCardsCount = document.getElementById('topic-cards-count');
+  const topicCardsMessage = document.getElementById('topic-cards-message');
+  const formManualCard = document.getElementById('form-manual-card');
+  const manualCardFront = document.getElementById('manual-card-front');
+  const manualCardBack = document.getElementById('manual-card-back');
+  const manualCardError = document.getElementById('manual-card-error');
+  const btnToggleManualCard = document.getElementById('btn-toggle-manual-card');
+  const btnFlashcardMenu = document.getElementById('btn-flashcard-menu');
+  const flashcardMenu = document.getElementById('flashcard-menu');
+
+  const chatSplit = document.getElementById('chat-split');
+  const btnToggleChatSplit = document.getElementById('btn-toggle-chat-split');
+  const chatMaterialTitle = document.getElementById('chat-material-title');
+  const chatMaterialContent = document.getElementById('chat-material-content');
+
   async function boot() {
     const user = await window.NalikShell.init('course');
     if (!user) return;
@@ -49,8 +73,49 @@
       return;
     }
 
+    initChatSplit();
     bindEvents();
     await Promise.all([loadTopic(), checkAILimit()]);
+  }
+
+  function initChatSplit() {
+    try {
+      chatSplitEnabled = window.localStorage.getItem(CHAT_SPLIT_STORAGE_KEY) === '1';
+    } catch {
+      chatSplitEnabled = false;
+    }
+    applyChatSplitState();
+    btnToggleChatSplit?.addEventListener('click', () => {
+      chatSplitEnabled = !chatSplitEnabled;
+      try {
+        window.localStorage.setItem(CHAT_SPLIT_STORAGE_KEY, chatSplitEnabled ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      applyChatSplitState();
+      if (chatSplitEnabled) renderChatMaterial();
+    });
+  }
+
+  function applyChatSplitState() {
+    chatSplit?.classList.toggle('is-split', chatSplitEnabled);
+    if (!btnToggleChatSplit) return;
+    btnToggleChatSplit.setAttribute('aria-pressed', chatSplitEnabled ? 'true' : 'false');
+    btnToggleChatSplit.textContent = chatSplitEnabled ? 'Sembunyikan teks materi' : 'Tampilkan teks materi';
+  }
+
+  function renderChatMaterial() {
+    if (!chatMaterialContent) return;
+    const select = document.getElementById('chat-material-select');
+    const matId = Number(select?.value || 0);
+    const mat = (topicData?.materials || []).find((m) => m.id === matId);
+    if (!mat) {
+      if (chatMaterialTitle) chatMaterialTitle.textContent = '';
+      chatMaterialContent.innerHTML = '<p class="text-xs text-[#A3A89E]">Pilih materi untuk menampilkan teksnya di sini.</p>';
+      return;
+    }
+    if (chatMaterialTitle) chatMaterialTitle.textContent = mat.title;
+    renderMarkdownWithMath(chatMaterialContent, mat.content_text || '');
   }
 
   async function checkAILimit() {
@@ -78,6 +143,7 @@
       renderHeader();
       renderMaterials();
       renderSummarySelector();
+      loadTopicCards();
       document.dispatchEvent(new CustomEvent('nalik:topic-loaded', { detail: topicData }));
     } catch (err) {
       elLoading.classList.add('hidden');
@@ -211,6 +277,314 @@
     btnGenSummary.addEventListener('click', () => requestSummary(false));
     btnForceSummary.addEventListener('click', () => requestSummary(true));
     btnCopySummary.addEventListener('click', copySummaryMarkdown);
+
+    // Ringkasan sub-tabs (Ringkasan / Kartu)
+    document.querySelectorAll('[data-ringkasan-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => setRingkasanTab(btn.getAttribute('data-ringkasan-tab')));
+    });
+
+    // Buat flashcard menu
+    btnFlashcardMenu?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleFlashcardMenu();
+    });
+    document.addEventListener('click', (e) => {
+      if (!flashcardMenu || flashcardMenu.classList.contains('hidden')) return;
+      if (btnFlashcardMenu?.contains(e.target) || flashcardMenu.contains(e.target)) return;
+      closeFlashcardMenu();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeFlashcardMenu();
+    });
+    document.querySelectorAll('[data-generate-flashcard]').forEach((btn) => {
+      btn.addEventListener('click', () => generateFlashcards(btn.getAttribute('data-generate-flashcard')));
+    });
+
+    // Manual card form
+    btnToggleManualCard?.addEventListener('click', () => {
+      const willOpen = formManualCard.classList.contains('hidden');
+      formManualCard.classList.toggle('hidden', !willOpen);
+      btnToggleManualCard.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      if (willOpen) {
+        manualCardError.classList.add('hidden');
+        manualCardFront.focus();
+      }
+    });
+    document.getElementById('btn-cancel-manual-card')?.addEventListener('click', () => {
+      formManualCard.classList.add('hidden');
+      btnToggleManualCard?.setAttribute('aria-expanded', 'false');
+      manualCardError.classList.add('hidden');
+      formManualCard.reset();
+    });
+    formManualCard?.addEventListener('submit', handleManualCardSubmit);
+  }
+
+  function toggleFlashcardMenu() {
+    if (!flashcardMenu || !btnFlashcardMenu) return;
+    const willOpen = flashcardMenu.classList.contains('hidden');
+    flashcardMenu.classList.toggle('hidden', !willOpen);
+    btnFlashcardMenu.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  }
+
+  function closeFlashcardMenu() {
+    if (!flashcardMenu || !btnFlashcardMenu) return;
+    if (flashcardMenu.classList.contains('hidden')) return;
+    flashcardMenu.classList.add('hidden');
+    btnFlashcardMenu.setAttribute('aria-expanded', 'false');
+  }
+
+  function setRingkasanTab(name) {
+    document.querySelectorAll('[data-ringkasan-tab]').forEach((btn) => {
+      const active = btn.getAttribute('data-ringkasan-tab') === name;
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.className = active
+        ? 'px-3.5 py-2 rounded-md text-xs font-semibold min-h-[40px] bg-[#222520] text-[#F2EFE9]'
+        : 'px-3.5 py-2 rounded-md text-xs font-semibold min-h-[40px] text-[#A3A89E] hover:text-[#F2EFE9]';
+    });
+    ringkasanSubSummary.classList.toggle('hidden', name !== 'summary');
+    ringkasanSubCards.classList.toggle('hidden', name !== 'cards');
+    if (name === 'cards') {
+      if (!cardsLoaded) loadTopicCards();
+      else renderTopicCards();
+    }
+  }
+
+  function showTopicCardsMessage(text, kind = 'success') {
+    if (!topicCardsMessage) return;
+    const styles = {
+      success: 'bg-[#34A867]/15 border border-[#34A867]/40 text-[#8FE0B0]',
+      error: 'bg-[#E05260]/15 border border-[#E05260]/40 text-[#F8B4BA]',
+      info: 'bg-[#D99B26]/15 border border-[#D99B26]/40 text-[#F7D794]',
+    };
+    topicCardsMessage.className = `rounded-lg px-4 py-3 text-xs ${styles[kind] || styles.success}`;
+    topicCardsMessage.textContent = text;
+  }
+
+  function hideTopicCardsMessage() {
+    if (!topicCardsMessage) return;
+    topicCardsMessage.classList.add('hidden');
+    topicCardsMessage.textContent = '';
+  }
+
+  async function loadTopicCards() {
+    try {
+      const data = await window.NalikAPI.get(`/api/topics/${topicId}/flashcards`);
+      topicCards = data.flashcards || [];
+      cardsLoaded = true;
+      renderTopicCards();
+    } catch (err) {
+      showTopicCardsMessage(err.message, 'error');
+    }
+  }
+
+  function renderTopicCards() {
+    if (!topicCardsList) return;
+    if (topicCardsCount) topicCardsCount.textContent = String(topicCards.length);
+    topicCardsEmpty.classList.toggle('hidden', topicCards.length > 0);
+    if (editingCardId && !topicCards.some((c) => c.id === editingCardId)) {
+      editingCardId = null;
+    }
+
+    const badgeMap = {
+      summary_formula: { label: 'Rumus', cls: 'bg-[#D99B26]/15 text-[#F7D794]' },
+      ai_term: { label: 'Istilah AI', cls: 'bg-[#34A867]/15 text-[#8FE0B0]' },
+      manual: { label: 'Manual', cls: 'bg-[#222520] text-[#A3A89E]' },
+    };
+    const esc = window.NalikShell.escapeHTML;
+
+    topicCardsList.innerHTML = topicCards.map((card) => {
+      const badge = badgeMap[card.source] || { label: 'Kartu', cls: 'bg-[#222520] text-[#A3A89E]' };
+      const isEditing = editingCardId === card.id;
+      const actions = isEditing ? '' : `
+        <div class="flex items-center gap-2">
+          <button type="button" data-card-edit="${card.id}"
+            class="btn-tactile px-3 py-2 rounded-lg bg-[#222520] hover:bg-[#2E322B] text-xs font-medium text-[#F2EFE9] min-h-[44px]">Ubah</button>
+          <button type="button" data-card-delete="${card.id}"
+            class="btn-tactile px-3 py-2 rounded-lg bg-[#E05260]/15 hover:bg-[#E05260]/25 text-xs font-medium text-[#F8B4BA] min-h-[44px]">Hapus</button>
+        </div>
+      `;
+      const body = isEditing ? `
+        <form data-card-edit-form="${card.id}" class="pt-3 border-t border-[#2E322B] space-y-3">
+          <div class="flex flex-col gap-1.5">
+            <label for="edit-card-front-${card.id}" class="text-xs font-medium text-[#A3A89E]">Sisi depan</label>
+            <textarea id="edit-card-front-${card.id}" data-edit-front rows="2"
+              class="w-full px-3.5 py-2.5 rounded-lg bg-[#111210] border border-[#2E322B] text-sm text-[#F2EFE9] leading-relaxed">${esc(card.front_md)}</textarea>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <label for="edit-card-back-${card.id}" class="text-xs font-medium text-[#A3A89E]">Sisi belakang (Markdown dan LaTeX)</label>
+            <textarea id="edit-card-back-${card.id}" data-edit-back rows="3"
+              class="w-full px-3.5 py-2.5 rounded-lg bg-[#111210] border border-[#2E322B] text-sm text-[#F2EFE9] leading-relaxed">${esc(card.back_md)}</textarea>
+          </div>
+          <p class="hidden text-xs text-[#F8B4BA]" data-edit-error role="alert"></p>
+          <div class="flex justify-end gap-2">
+            <button type="button" data-edit-cancel="${card.id}"
+              class="btn-tactile px-4 py-2.5 rounded-lg bg-[#222520] hover:bg-[#2E322B] text-xs font-semibold text-[#F2EFE9] min-h-[44px]">Batal</button>
+            <button type="submit"
+              class="btn-tactile px-5 py-2.5 rounded-lg bg-[#D99B26] hover:bg-[#C2881D] text-sm font-bold text-[#111210] min-h-[44px]">Simpan perubahan</button>
+          </div>
+        </form>
+      ` : `
+        <div class="space-y-1.5 pt-3 border-t border-[#2E322B]">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-[#A3A89E]">Depan</div>
+          <div id="topic-card-front-${card.id}" class="md-prose text-sm text-[#F2EFE9]"></div>
+        </div>
+        <div class="space-y-1.5 pt-3 border-t border-[#2E322B]">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-[#A3A89E]">Belakang</div>
+          <div id="topic-card-back-${card.id}" class="md-prose text-sm"></div>
+        </div>
+      `;
+      return `
+        <article class="rounded-xl bg-[#191B18] border border-[#2E322B] p-4 space-y-2" data-card-id="${card.id}">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-[11px] font-semibold px-2 py-0.5 rounded ${badge.cls}">${badge.label}</span>
+              <span class="font-mono-num text-[11px] text-[#A3A89E]">Kotak ${Number(card.box || 0)}</span>
+            </div>
+            ${actions}
+          </div>
+          ${body}
+        </article>
+      `;
+    }).join('');
+
+    const byId = new Map(topicCards.map((c) => [c.id, c]));
+    topicCardsList.querySelectorAll('.md-prose[id^="topic-card-"]').forEach((el) => {
+      const id = Number(el.id.replace(/^topic-card-(front|back)-/, ''));
+      const card = byId.get(id);
+      if (!card) return;
+      const isFront = el.id.startsWith('topic-card-front-');
+      renderMarkdownWithMath(el, isFront ? card.front_md : card.back_md);
+    });
+
+    topicCardsList.querySelectorAll('[data-card-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        editingCardId = Number(btn.getAttribute('data-card-edit'));
+        hideTopicCardsMessage();
+        renderTopicCards();
+      });
+    });
+    topicCardsList.querySelectorAll('[data-card-delete]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.getAttribute('data-card-delete'));
+        if (!window.confirm('Hapus kartu ini? Tindakan ini tidak dapat dibatalkan.')) return;
+        btn.disabled = true;
+        try {
+          await window.NalikAPI.del(`/api/flashcards/${id}`);
+          if (editingCardId === id) editingCardId = null;
+          await loadTopicCards();
+          showTopicCardsMessage('Kartu berhasil dihapus.', 'success');
+          window.NalikShell.refreshFlashcardBadge();
+        } catch (err) {
+          showTopicCardsMessage(err.message, 'error');
+          btn.disabled = false;
+        }
+      });
+    });
+    topicCardsList.querySelectorAll('[data-edit-cancel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        editingCardId = null;
+        renderTopicCards();
+      });
+    });
+    topicCardsList.querySelectorAll('[data-card-edit-form]').forEach((form) => {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const id = Number(form.getAttribute('data-card-edit-form'));
+        const front = form.querySelector('[data-edit-front]').value.trim();
+        const back = form.querySelector('[data-edit-back]').value.trim();
+        const errEl = form.querySelector('[data-edit-error]');
+        errEl.classList.add('hidden');
+        if (!front || !back) {
+          errEl.textContent = 'Sisi depan dan belakang wajib diisi.';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        const submitBtn = form.querySelector('button[type="submit"]');
+        submitBtn.disabled = true;
+        try {
+          await window.NalikAPI.patch(`/api/flashcards/${id}`, { front_md: front, back_md: back });
+          editingCardId = null;
+          await loadTopicCards();
+          showTopicCardsMessage('Perubahan kartu berhasil disimpan.', 'success');
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.classList.remove('hidden');
+          submitBtn.disabled = false;
+        }
+      });
+    });
+  }
+
+  async function handleManualCardSubmit(e) {
+    e.preventDefault();
+    manualCardError.classList.add('hidden');
+    const front = manualCardFront.value.trim();
+    const back = manualCardBack.value.trim();
+    if (!front || !back) {
+      manualCardError.textContent = 'Sisi depan dan belakang wajib diisi.';
+      manualCardError.classList.remove('hidden');
+      return;
+    }
+    const btn = document.getElementById('btn-save-manual-card');
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+    try {
+      await window.NalikAPI.post(`/api/topics/${topicId}/flashcards`, {
+        front_md: front,
+        back_md: back,
+      });
+      formManualCard.reset();
+      formManualCard.classList.add('hidden');
+      btnToggleManualCard?.setAttribute('aria-expanded', 'false');
+      await loadTopicCards();
+      showTopicCardsMessage('Kartu manual berhasil ditambahkan.', 'success');
+      window.NalikShell.refreshFlashcardBadge();
+    } catch (err) {
+      manualCardError.textContent = err.message;
+      manualCardError.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Simpan kartu';
+    }
+  }
+
+  function setGenerateFlashcardsDisabled(disabled) {
+    document.querySelectorAll('[data-generate-flashcard]').forEach((btn) => {
+      const isTerms = btn.getAttribute('data-generate-flashcard') === 'terms';
+      if (isTerms && limitReached) {
+        btn.disabled = true;
+        return;
+      }
+      btn.disabled = disabled;
+    });
+  }
+
+  async function generateFlashcards(kind) {
+    closeFlashcardMenu();
+    setRingkasanTab('cards');
+    const isTerms = kind === 'terms';
+    setGenerateFlashcardsDisabled(true);
+    hideTopicCardsMessage();
+    showTopicCardsMessage(
+      isTerms ? 'Sedang membuat kartu istilah dengan AI...' : 'Sedang membuat kartu rumus dari ringkasan...',
+      'info'
+    );
+    try {
+      const res = await window.NalikAPI.post(`/api/topics/${topicId}/flashcards/generate`, { mode: kind });
+      await loadTopicCards();
+      if (isTerms) await checkAILimit();
+      window.NalikShell.refreshFlashcardBadge();
+      const label = isTerms ? 'Kartu istilah' : 'Kartu rumus';
+      showTopicCardsMessage(
+        `${label} selesai dibuat: ${Number(res.created || 0)} kartu baru, ${Number(res.skipped || 0)} dilewati karena sudah ada.`,
+        'success'
+      );
+    } catch (err) {
+      if (isTerms) await checkAILimit();
+      showTopicCardsMessage(err.message, 'error');
+    } finally {
+      setGenerateFlashcardsDisabled(false);
+    }
   }
 
   function switchTab(tabName) {
@@ -450,7 +824,7 @@
           ${content.formulas.map((f, idx) => `
             <div class="rounded-xl bg-[#191B18] border border-[#2E322B] p-4 space-y-2">
               <div class="text-sm font-semibold text-[#F2EFE9]">${window.NalikShell.escapeHTML(f.name)}</div>
-              <div id="sum-formula-${idx}" class="py-2 text-center overflow-x-auto text-[#F2EFE9]"></div>
+              <div id="sum-formula-${idx}" class="formula-block px-3 py-2.5 text-center overflow-x-auto text-[#F2EFE9]"></div>
               <div id="sum-sym-${idx}" class="md-prose text-xs text-[#A3A89E]"></div>
             </div>
           `).join('')}
@@ -575,6 +949,7 @@
     topicId,
     getTopicData: () => topicData,
     renderMarkdownWithMath,
+    renderChatMaterial,
     checkAILimit,
     isLimitReached: () => limitReached,
   };

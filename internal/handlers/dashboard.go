@@ -140,19 +140,25 @@ func (h *DashboardHandler) GetDashboard(w http.ResponseWriter, r *http.Request) 
 
 	// Top 3 weak topic_tags
 	type WeakTag struct {
-		TopicTag   string `json:"topic_tag"`
-		WrongCount int    `json:"wrong_count"`
+		TopicTag      string `json:"topic_tag"`
+		WrongCount    int    `json:"wrong_count"`
+		TopicCount    int    `json:"topic_count"`
+		SampleTopicID int64  `json:"sample_topic_id"`
+		CourseID      int64  `json:"course_id"`
 	}
 	weakTags := []WeakTag{}
 	wRows, err := h.DB.Query(`
-		SELECT qs.topic_tag, COUNT(a.id) AS wrong_count
+		SELECT qs.topic_tag, COUNT(a.id) AS wrong_count,
+		       COUNT(DISTINCT qz.topic_id) AS topic_count,
+		       COALESCE(MIN(qz.topic_id), 0) AS sample_topic_id,
+		       MIN(c.id) AS course_id
 		FROM attempts a
 		JOIN questions qs ON qs.id = a.question_id
 		JOIN quizzes qz ON qz.id = qs.quiz_id
-		JOIN topics t ON t.id = qz.topic_id
-		JOIN units u ON u.id = t.unit_id
-		JOIN courses c ON c.id = u.course_id
-		WHERE c.user_id = ? AND qs.topic_tag != '' AND (a.is_correct = 0 OR a.score < 60)
+		LEFT JOIN topics t ON t.id = qz.topic_id
+		LEFT JOIN units u ON u.id = t.unit_id
+		JOIN courses c ON c.id = COALESCE(qz.course_id, u.course_id)
+		WHERE c.user_id = ? AND qs.reported_at IS NULL AND qs.topic_tag != '' AND (a.is_correct = 0 OR a.score < 60)
 		GROUP BY qs.topic_tag
 		ORDER BY wrong_count DESC, qs.topic_tag ASC
 		LIMIT 3
@@ -160,7 +166,7 @@ func (h *DashboardHandler) GetDashboard(w http.ResponseWriter, r *http.Request) 
 	if err == nil {
 		for wRows.Next() {
 			var wt WeakTag
-			if err := wRows.Scan(&wt.TopicTag, &wt.WrongCount); err == nil {
+			if err := wRows.Scan(&wt.TopicTag, &wt.WrongCount, &wt.TopicCount, &wt.SampleTopicID, &wt.CourseID); err == nil {
 				weakTags = append(weakTags, wt)
 			}
 		}

@@ -17,6 +17,7 @@ type Course struct {
 	ID          int64  `json:"id"`
 	Name        string `json:"name"`
 	Color       string `json:"color"`
+	BossTheme   string `json:"boss_theme"`
 	Position    int    `json:"position"`
 	CreatedAt   string `json:"created_at"`
 	TotalTopics int    `json:"total_topics"`
@@ -24,12 +25,14 @@ type Course struct {
 }
 
 type Topic struct {
-	ID           int64   `json:"id"`
-	UnitID       int64   `json:"unit_id"`
-	Name         string  `json:"name"`
-	Position     int     `json:"position"`
-	Status       string  `json:"status"`
-	LastOpenedAt *string `json:"last_opened_at"`
+	ID            int64   `json:"id"`
+	UnitID        int64   `json:"unit_id"`
+	Name          string  `json:"name"`
+	Position      int     `json:"position"`
+	Status        string  `json:"status"`
+	LastOpenedAt  *string `json:"last_opened_at"`
+	MaterialCount int     `json:"material_count"`
+	LastScore     *int    `json:"last_score"`
 }
 
 type Unit struct {
@@ -52,7 +55,7 @@ func (h *LearningHandler) ListCourses(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 
 	rows, err := h.DB.Query(`
-		SELECT c.id, c.name, c.color, c.position, c.created_at,
+		SELECT c.id, c.name, c.color, c.boss_theme, c.position, c.created_at,
 			COUNT(t.id) AS total_topics,
 			COALESCE(SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END), 0) AS done_topics
 		FROM courses c
@@ -71,7 +74,7 @@ func (h *LearningHandler) ListCourses(w http.ResponseWriter, r *http.Request) {
 	courses := []Course{}
 	for rows.Next() {
 		var c Course
-		if err := rows.Scan(&c.ID, &c.Name, &c.Color, &c.Position, &c.CreatedAt, &c.TotalTopics, &c.DoneTopics); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Color, &c.BossTheme, &c.Position, &c.CreatedAt, &c.TotalTopics, &c.DoneTopics); err != nil {
 			writeError(w, http.StatusInternalServerError, "server_error", "Gagal membaca data mata kuliah.")
 			return
 		}
@@ -116,9 +119,9 @@ func (h *LearningHandler) CreateCourse(w http.ResponseWriter, r *http.Request) {
 
 	var c Course
 	err = h.DB.QueryRow(
-		`SELECT id, name, color, position, created_at FROM courses WHERE id = ? AND user_id = ?`,
+		`SELECT id, name, color, boss_theme, position, created_at FROM courses WHERE id = ? AND user_id = ?`,
 		id, user.ID,
-	).Scan(&c.ID, &c.Name, &c.Color, &c.Position, &c.CreatedAt)
+	).Scan(&c.ID, &c.Name, &c.Color, &c.BossTheme, &c.Position, &c.CreatedAt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Gagal memuat mata kuliah baru.")
 		return
@@ -136,9 +139,9 @@ func (h *LearningHandler) GetCourse(w http.ResponseWriter, r *http.Request) {
 
 	var c Course
 	err := h.DB.QueryRow(
-		`SELECT id, name, color, position, created_at FROM courses WHERE id = ? AND user_id = ?`,
+		`SELECT id, name, color, boss_theme, position, created_at FROM courses WHERE id = ? AND user_id = ?`,
 		courseID, user.ID,
-	).Scan(&c.ID, &c.Name, &c.Color, &c.Position, &c.CreatedAt)
+	).Scan(&c.ID, &c.Name, &c.Color, &c.BossTheme, &c.Position, &c.CreatedAt)
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "not_found", "Mata kuliah tidak ditemukan.")
 		return
@@ -175,10 +178,33 @@ func (h *LearningHandler) GetCourse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	topicRows, err := h.DB.Query(`
-		SELECT t.id, t.unit_id, t.name, t.position, t.status, t.last_opened_at
+		SELECT t.id, t.unit_id, t.name, t.position, t.status, t.last_opened_at,
+		       COALESCE(mc.material_count, 0) AS material_count,
+		       lq.last_score
 		FROM topics t
 		JOIN units u ON u.id = t.unit_id
 		JOIN courses c ON c.id = u.course_id
+		LEFT JOIN (
+			SELECT topic_id, COUNT(*) AS material_count
+			FROM materials
+			GROUP BY topic_id
+		) mc ON mc.topic_id = t.id
+		LEFT JOIN (
+			SELECT qz.topic_id,
+			       CAST(ROUND(AVG(a.score)) AS INTEGER) AS last_score
+			FROM quizzes qz
+			JOIN questions qs ON qs.quiz_id = qz.id
+			JOIN attempts a ON a.id = (
+				SELECT a2.id FROM attempts a2
+				WHERE a2.question_id = qs.id
+				ORDER BY a2.id DESC
+				LIMIT 1
+			)
+			WHERE qz.id = (
+				SELECT MAX(qz2.id) FROM quizzes qz2 WHERE qz2.topic_id = qz.topic_id
+			)
+			GROUP BY qz.topic_id
+		) lq ON lq.topic_id = t.id
 		WHERE u.course_id = ? AND c.user_id = ?
 		ORDER BY t.position ASC, t.id ASC
 	`, courseID, user.ID)
@@ -191,12 +217,20 @@ func (h *LearningHandler) GetCourse(w http.ResponseWriter, r *http.Request) {
 	for topicRows.Next() {
 		var t Topic
 		var lastOpened sql.NullString
-		if err := topicRows.Scan(&t.ID, &t.UnitID, &t.Name, &t.Position, &t.Status, &lastOpened); err != nil {
+		var lastScore sql.NullInt64
+		if err := topicRows.Scan(
+			&t.ID, &t.UnitID, &t.Name, &t.Position, &t.Status, &lastOpened,
+			&t.MaterialCount, &lastScore,
+		); err != nil {
 			writeError(w, http.StatusInternalServerError, "server_error", "Gagal membaca topik.")
 			return
 		}
 		if lastOpened.Valid {
 			t.LastOpenedAt = &lastOpened.String
+		}
+		if lastScore.Valid {
+			score := int(lastScore.Int64)
+			t.LastScore = &score
 		}
 		if idx, exists := unitIndex[t.UnitID]; exists {
 			units[idx].Topics = append(units[idx].Topics, t)
@@ -222,9 +256,10 @@ func (h *LearningHandler) UpdateCourse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Name     *string `json:"name"`
-		Color    *string `json:"color"`
-		Position *int    `json:"position"`
+		Name      *string `json:"name"`
+		Color     *string `json:"color"`
+		BossTheme *string `json:"boss_theme"`
+		Position  *int    `json:"position"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "Format data tidak valid.")
@@ -233,9 +268,9 @@ func (h *LearningHandler) UpdateCourse(w http.ResponseWriter, r *http.Request) {
 
 	var c Course
 	err := h.DB.QueryRow(
-		`SELECT id, name, color, position, created_at FROM courses WHERE id = ? AND user_id = ?`,
+		`SELECT id, name, color, boss_theme, position, created_at FROM courses WHERE id = ? AND user_id = ?`,
 		courseID, user.ID,
-	).Scan(&c.ID, &c.Name, &c.Color, &c.Position, &c.CreatedAt)
+	).Scan(&c.ID, &c.Name, &c.Color, &c.BossTheme, &c.Position, &c.CreatedAt)
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "not_found", "Mata kuliah tidak ditemukan.")
 		return
@@ -259,13 +294,21 @@ func (h *LearningHandler) UpdateCourse(w http.ResponseWriter, r *http.Request) {
 			c.Color = color
 		}
 	}
+	if req.BossTheme != nil {
+		theme := strings.TrimSpace(*req.BossTheme)
+		if theme != "volt" && theme != "matrix" && theme != "glitch" {
+			writeError(w, http.StatusBadRequest, "invalid_boss_theme", "Tema Boss harus volt, matrix, atau glitch.")
+			return
+		}
+		c.BossTheme = theme
+	}
 	if req.Position != nil {
 		c.Position = *req.Position
 	}
 
 	_, err = h.DB.Exec(
-		`UPDATE courses SET name = ?, color = ?, position = ? WHERE id = ? AND user_id = ?`,
-		c.Name, c.Color, c.Position, courseID, user.ID,
+		`UPDATE courses SET name = ?, color = ?, boss_theme = ?, position = ? WHERE id = ? AND user_id = ?`,
+		c.Name, c.Color, c.BossTheme, c.Position, courseID, user.ID,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Gagal memperbarui mata kuliah.")

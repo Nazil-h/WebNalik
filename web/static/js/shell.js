@@ -16,6 +16,18 @@ window.NalikShell = (() => {
           href: '/course.html',
           icon: `<svg class="w-4 h-4 shrink-0" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="12" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 7.5 15.5 10.5"/><path d="M15.5 13.5 8.5 16.5"/></svg>`,
         },
+        {
+          id: 'flashcards',
+          label: 'Flashcard',
+          href: '/flashcards.html',
+          icon: `<svg class="w-4 h-4 shrink-0" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v10"/><path d="M7 11h6"/><path d="M7 14h4"/></svg>`,
+        },
+        {
+          id: 'boss_fight',
+          label: 'Boss Fight',
+          href: '/exam.html',
+          icon: `<svg class="w-4 h-4 shrink-0" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/></svg>`,
+        },
       ],
     },
     {
@@ -44,7 +56,30 @@ window.NalikShell = (() => {
     renderSidebar(activeId);
     renderTopbar(user);
     renderMobileNav(activeId);
+    refreshFlashcardBadge();
     return user;
+  }
+
+  async function refreshFlashcardBadge() {
+    try {
+      const data = await window.NalikAPI.get('/api/flashcards/summary');
+      updateFlashcardBadges(Number(data.due_total || 0));
+    } catch {
+      // Badge is non-critical; keep the app shell usable if it fails.
+    }
+  }
+
+  function updateFlashcardBadges(count) {
+    const label = count > 99 ? '99+' : String(count);
+    document.querySelectorAll('[data-flashcard-badge]').forEach((el) => {
+      if (count > 0) {
+        el.textContent = label;
+        el.classList.remove('hidden');
+      } else {
+        el.textContent = '';
+        el.classList.add('hidden');
+      }
+    });
   }
 
   function renderSidebar(activeId) {
@@ -57,9 +92,13 @@ window.NalikShell = (() => {
         const cls = isActive
           ? 'bg-[#222520] text-[#F2EFE9] font-semibold border-l-2 border-[#D99B26]'
           : 'text-[#A3A89E] hover:text-[#F2EFE9] hover:bg-[#222520]/60 border-l-2 border-transparent';
+        const badge = item.id === 'flashcards'
+          ? `<span data-flashcard-badge class="hidden ml-auto font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-[#D99B26] text-[#111210]" aria-label="Jumlah kartu jatuh tempo"></span>`
+          : '';
         return `<a href="${item.href}" ${isActive ? 'aria-current="page"' : ''} class="flex items-center gap-3 px-3.5 py-2.5 rounded-r-lg text-sm transition-colors min-h-[44px] ${cls}">
           ${item.icon}
           <span>${item.label}</span>
+          ${badge}
         </a>`;
       }).join('');
 
@@ -196,9 +235,13 @@ window.NalikShell = (() => {
     el.innerHTML = mobileItems.map((item) => {
       const isActive = item.id === activeId;
       const cls = isActive ? 'text-[#D99B26] font-semibold' : 'text-[#A3A89E]';
-      return `<a href="${item.href}" ${isActive ? 'aria-current="page"' : ''} class="flex-1 flex flex-col items-center justify-center gap-1 py-2 text-xs min-h-[52px] ${cls}">
+      const badge = item.id === 'flashcards'
+        ? `<span data-flashcard-badge class="hidden absolute top-1 right-1/2 translate-x-5 font-mono-num text-[10px] font-semibold px-1 rounded bg-[#D99B26] text-[#111210]" aria-hidden="true"></span>`
+        : '';
+      return `<a href="${item.href}" ${isActive ? 'aria-current="page"' : ''} class="relative flex-1 flex flex-col items-center justify-center gap-1 py-2 text-xs min-h-[52px] ${cls}">
         ${item.icon}
         <span>${item.label}</span>
+        ${badge}
       </a>`;
     }).join('');
   }
@@ -221,5 +264,5 @@ window.NalikShell = (() => {
       .replace(/'/g, '&#39;');
   }
 
-  return { init, escapeHTML };
+  return { init, escapeHTML, refreshFlashcardBadge };
 })();

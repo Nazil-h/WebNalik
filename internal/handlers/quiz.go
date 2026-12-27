@@ -456,15 +456,22 @@ func (h *QuizHandler) ListTopicAttempts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	rows, err := h.DB.Query(`
+	tag := strings.TrimSpace(r.URL.Query().Get("tag"))
+	query := `
 		SELECT a.id, a.question_id, qs.quiz_id, qs.type, qs.data_json, qs.topic_tag, qs.difficulty,
 		       a.user_answer, a.is_correct, a.score, a.feedback_md, a.created_at
 		FROM attempts a
 		JOIN questions qs ON qs.id = a.question_id
 		JOIN quizzes qz ON qz.id = qs.quiz_id
-		WHERE qz.topic_id = ?
-		ORDER BY a.id DESC
-	`, topicID)
+		WHERE qz.topic_id = ?`
+	args := []any{topicID}
+	if tag != "" {
+		query += ` AND qs.topic_tag = ?`
+		args = append(args, tag)
+	}
+	query += ` ORDER BY a.id DESC`
+
+	rows, err := h.DB.Query(query, args...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Gagal memuat riwayat latihan.")
 		return
@@ -507,4 +514,74 @@ func (h *QuizHandler) ListTopicAttempts(w http.ResponseWriter, r *http.Request) 
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"attempts": items})
+}
+
+func (h *QuizHandler) ListWrongByTag(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
+	tag := strings.TrimSpace(r.URL.Query().Get("tag"))
+	if tag == "" {
+		writeError(w, http.StatusBadRequest, "invalid_tag", "Tag topik wajib diisi.")
+		return
+	}
+
+	rows, err := h.DB.Query(`
+		SELECT qs.id, qs.quiz_id, qz.topic_id, t.name, qs.type, qs.data_json, qs.topic_tag, qs.difficulty,
+		       a.user_answer, a.is_correct, a.score, a.feedback_md, a.created_at
+		FROM questions qs
+		JOIN quizzes qz ON qz.id = qs.quiz_id
+		JOIN topics t ON t.id = qz.topic_id
+		JOIN units u ON u.id = t.unit_id
+		JOIN courses c ON c.id = u.course_id
+		JOIN attempts a ON a.id = (
+			SELECT a2.id FROM attempts a2
+			WHERE a2.question_id = qs.id
+			ORDER BY a2.id DESC
+			LIMIT 1
+		)
+		WHERE c.user_id = ? AND qs.topic_tag = ? AND (a.is_correct = 0 OR a.score < 60)
+		ORDER BY a.id DESC
+	`, user.ID, tag)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Gagal memuat soal yang salah.")
+		return
+	}
+	defer rows.Close()
+
+	type WrongQuestionItem struct {
+		QuestionID   int64           `json:"question_id"`
+		QuizID       int64           `json:"quiz_id"`
+		TopicID      int64           `json:"topic_id"`
+		TopicName    string          `json:"topic_name"`
+		QuestionType string          `json:"question_type"`
+		QuestionData json.RawMessage `json:"question_data"`
+		TopicTag     string          `json:"topic_tag"`
+		Difficulty   string          `json:"difficulty"`
+		UserAnswer   string          `json:"user_answer"`
+		IsCorrect    *bool           `json:"is_correct"`
+		Score        float64         `json:"score"`
+		FeedbackMD   string          `json:"feedback_md"`
+		CreatedAt    string          `json:"created_at"`
+	}
+
+	items := []WrongQuestionItem{}
+	for rows.Next() {
+		var it WrongQuestionItem
+		var rawData string
+		var isCorr sql.NullInt64
+		if err := rows.Scan(
+			&it.QuestionID, &it.QuizID, &it.TopicID, &it.TopicName, &it.QuestionType, &rawData,
+			&it.TopicTag, &it.Difficulty, &it.UserAnswer, &isCorr, &it.Score, &it.FeedbackMD, &it.CreatedAt,
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "Gagal membaca soal yang salah.")
+			return
+		}
+		it.QuestionData = json.RawMessage(rawData)
+		if isCorr.Valid {
+			b := isCorr.Int64 == 1
+			it.IsCorrect = &b
+		}
+		items = append(items, it)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"questions": items})
 }

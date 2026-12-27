@@ -3,6 +3,11 @@
   let quizMode = 'single'; // 'single' | 'list'
   let currentIndex = 0;
   let historyItems = [];
+  let retrySessionHandled = false;
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const retryTag = (urlParams.get('retry_tag') || '').trim();
+  const retryScopeAll = urlParams.get('retry_scope') === 'all';
 
   const quizMatSelect = document.getElementById('quiz-material-select');
   const quizConfigForm = document.getElementById('quiz-config-form');
@@ -34,7 +39,68 @@
     restoreLatestQuiz(data.latest_quiz);
     loadHistory();
     loadChat();
+    if (retryTag && !retrySessionHandled) {
+      retrySessionHandled = true;
+      startRetryTagSession();
+    }
   });
+
+  function parseQuestionData(raw) {
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  }
+
+  function questionFromHistoryAttempt(it) {
+    return {
+      id: it.question_id,
+      type: it.question_type,
+      topic_tag: it.topic_tag,
+      difficulty: it.difficulty,
+      data: parseQuestionData(it.question_data),
+      attemptResult: null,
+    };
+  }
+
+  async function startRetryTagSession() {
+    document.querySelector('[data-tab="latihan"]')?.click();
+    quizError.classList.add('hidden');
+
+    try {
+      let items = [];
+      if (retryScopeAll) {
+        const res = await window.NalikAPI.get(`/api/attempts/wrong?tag=${encodeURIComponent(retryTag)}`);
+        items = (res.questions || []).map(questionFromHistoryAttempt);
+      } else {
+        const res = await window.NalikAPI.get(
+          `/api/topics/${window.NalikTopic.topicId}/attempts?tag=${encodeURIComponent(retryTag)}`
+        );
+        const latestByQuestion = new Map();
+        for (const it of res.attempts || []) {
+          if (!latestByQuestion.has(it.question_id)) latestByQuestion.set(it.question_id, it);
+        }
+        items = Array.from(latestByQuestion.values())
+          .filter((it) => it.is_correct === false || it.score < 60)
+          .map(questionFromHistoryAttempt);
+      }
+
+      if (items.length === 0) {
+        quizError.textContent = `Tidak ada soal salah untuk topik "${retryTag}" yang bisa diulang.`;
+        quizError.classList.remove('hidden');
+        return;
+      }
+
+      currentQuestions = items;
+      currentIndex = 0;
+      quizSessionTitle.textContent = retryScopeAll
+        ? `Ulangi Soal yang Salah: ${retryTag} (semua topik)`
+        : `Ulangi Soal yang Salah: ${retryTag}`;
+      quizSessionCard.classList.remove('hidden');
+      renderQuizSession();
+      quizSessionCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      quizError.textContent = err.message;
+      quizError.classList.remove('hidden');
+    }
+  }
 
   function restoreLatestQuiz(latestQuiz) {
     if (!latestQuiz || !latestQuiz.questions || latestQuiz.questions.length === 0) {
@@ -214,12 +280,13 @@
       const opts = item.data.options || [];
       inputHTML = `<div class="space-y-2">
         ${opts.map((_, oIdx) => `
-          <label class="flex items-start gap-3 p-3 rounded-lg bg-[#111210] border border-[#2E322B] hover:border-[#D99B26]/60">
+          <label class="flex items-start gap-3 p-3 rounded-lg bg-[#111210] border border-[#2E322B] hover:border-[#D99B26]/60 has-[:checked]:border-[#D99B26] has-[:checked]:bg-[#D99B26]/10 cursor-pointer">
             <input type="radio" name="q-radio-${idx}" value="${oIdx}" ${res ? 'disabled' : ''} class="mt-1 text-[#D99B26]">
             <div id="q-${idx}-opt-${oIdx}" class="md-prose text-sm flex-1"></div>
           </label>
         `).join('')}
-      </div>`;
+      </div>
+      ${!res ? '<p class="text-[11px] text-[#A3A89E]">tekan 1-4 untuk memilih opsi, Enter untuk memeriksa</p>' : ''}`;
     } else if (item.type === 'calc') {
       const unitHint = item.data.final_answer?.unit ? ` (${window.NalikShell.escapeHTML(item.data.final_answer.unit)})` : '';
       inputHTML = `
@@ -278,7 +345,7 @@
     }
 
     return `
-      <div class="rounded-xl bg-[#191B18] border border-[#2E322B] p-5 space-y-4">
+      <div data-question-card="${idx}" tabindex="-1" class="rounded-xl bg-[#191B18] border border-[#2E322B] p-5 space-y-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D99B26]/60">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class="font-mono-num text-xs font-bold text-[#D99B26]">#${idx + 1}</span>
@@ -349,6 +416,7 @@
       item.attemptResult = res;
       await window.NalikTopic.checkAILimit();
       renderQuizSession();
+      if (quizMode === 'single') focusQuestionCard(currentIndex);
       loadHistory();
     } catch (err) {
       errEl.textContent = err.message;
@@ -467,6 +535,7 @@
   chatMatSelect.addEventListener('change', loadChat);
 
   async function loadChat() {
+    window.NalikTopic.renderChatMaterial?.();
     const matId = Number(chatMatSelect.value);
     if (!matId) {
       chatMessages.innerHTML = `<p class="text-xs text-[#A3A89E]">Tambahkan materi terlebih dahulu untuk memulai tanya jawab.</p>`;
@@ -550,6 +619,69 @@
     } catch (err) {
       chatError.textContent = err.message;
       chatError.classList.remove('hidden');
+    }
+  });
+
+  function isTypingTarget(el) {
+    if (!el || el === document.body) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+  }
+
+  function getActiveQuestionIndex() {
+    if (currentQuestions.length === 0) return -1;
+    if (quizMode === 'single') return currentIndex;
+    const focusedCard = document.activeElement?.closest?.('[data-question-card]');
+    if (focusedCard) return Number(focusedCard.getAttribute('data-question-card'));
+    const firstUnanswered = currentQuestions.findIndex((q) => !q.attemptResult);
+    return firstUnanswered !== -1 ? firstUnanswered : -1;
+  }
+
+  function focusQuestionCard(idx) {
+    const card = quizContainer.querySelector(`[data-question-card="${idx}"]`);
+    if (card) card.focus({ preventScroll: true });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    if (isTypingTarget(document.activeElement) || isTypingTarget(e.target)) return;
+    if (quizSessionCard.classList.contains('hidden')) return;
+    if (document.getElementById('panel-latihan').classList.contains('hidden')) return;
+
+    if (e.key >= '1' && e.key <= '4' && e.key.length === 1) {
+      const idx = getActiveQuestionIndex();
+      if (idx < 0) return;
+      const item = currentQuestions[idx];
+      if (!item || item.type !== 'mcq' || item.attemptResult) return;
+      const optIdx = Number(e.key) - 1;
+      const opts = item.data?.options || [];
+      if (optIdx >= opts.length) return;
+      const radio = document.querySelector(`input[name="q-radio-${idx}"][value="${optIdx}"]`);
+      if (!radio || radio.disabled) return;
+      e.preventDefault();
+      radio.checked = true;
+      focusQuestionCard(idx);
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      const active = document.activeElement;
+      if (active?.closest?.('button, a, summary, select, textarea, input, [contenteditable="true"]')) return;
+      if (quizMode === 'list' && !active?.closest?.('[data-question-card]')) return;
+      const idx = getActiveQuestionIndex();
+      if (idx < 0) return;
+      const item = currentQuestions[idx];
+      if (!item) return;
+      e.preventDefault();
+      if (!item.attemptResult) {
+        checkQuestion(idx);
+        return;
+      }
+      if (quizMode === 'single' && currentIndex < currentQuestions.length - 1) {
+        currentIndex++;
+        renderQuizSession();
+        focusQuestionCard(currentIndex);
+      }
     }
   });
 })();
